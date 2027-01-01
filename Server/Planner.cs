@@ -30,6 +30,7 @@ public sealed class Planner(
     TraderAssortHelper traderAssortHelper,
     TraderPurchasePersisterService purchasePersister,
     RagfairOfferService ragfairOfferService,
+    RagfairLevelService ragfairLevels,
     HandbookHelper handbookHelper,
     PaymentHelper paymentHelper,
     TraderConfig traderConfig,
@@ -57,7 +58,7 @@ public sealed class Planner(
         {
             foreach (var (area, stage, level, ready) in SelectAreas(pmc, null, all: true))
             {
-                var preview = new AreaPlan { Type = (int)area.Type!.Value, Level = level, Ready = ready, MaxLevel = MaxLevel(area), Locks = Locks(pmc, area, level) };
+                var preview = new AreaPlan { Type = (int)area.Type, Level = level, Ready = ready, MaxLevel = MaxLevel(area), Locks = Locks(pmc, area, level) };
                 // Each unticked area previews the stash independently; it reserves no items or purchases.
                 var previewFir = new Dictionary<MongoId, int>(firHave);
                 var previewNonFir = anyHave.ToDictionary(kv => kv.Key, kv => kv.Value - firHave.GetValueOrDefault(kv.Key));
@@ -79,7 +80,7 @@ public sealed class Planner(
 
         foreach (var (area, stage, level, ready) in SelectAreas(pmc, request.ExcludeAll ? [-1] : request.Areas))
         {
-            var plan = new AreaPlan { Type = (int)area.Type!.Value, Level = level, Ready = ready, MaxLevel = MaxLevel(area), Locks = Locks(pmc, area, level) };
+            var plan = new AreaPlan { Type = (int)area.Type, Level = level, Ready = ready, MaxLevel = MaxLevel(area), Locks = Locks(pmc, area, level) };
             response.Areas.Add(plan);
             var donated = donations.GetValueOrDefault(plan.Type);
             foreach (var req in (stage.Requirements ?? []).Where(r => r.Type == "Item"))
@@ -231,7 +232,7 @@ public sealed class Planner(
 
         foreach (var (area, level) in levels.OrderBy(l => l.level))
         {
-            var plan = new AreaPlan { Type = (int)area.Type!.Value, Level = level, Ready = IsReady(pmc, area, level), MaxLevel = MaxLevel(area), Locks = Locks(pmc, area, level) };
+            var plan = new AreaPlan { Type = (int)area.Type, Level = level, Ready = IsReady(pmc, area, level), MaxLevel = MaxLevel(area), Locks = Locks(pmc, area, level) };
             foreach (var req in (area.Stages![level.ToString()].Requirements ?? []).Where(r => r.Type == "Item"))
             {
                 var tpl = req.TemplateId;
@@ -300,7 +301,7 @@ public sealed class Planner(
     private const int ChristmasTree = 21;
 
     private bool OutOfSeason(HideoutArea area) =>
-        (int)area.Type!.Value == ChristmasTree && globalTable.Configuration?.EventType?.Contains(EventType.Christmas) != true;
+        (int)area.Type == ChristmasTree && globalTable.Configuration?.EventType?.Contains(EventType.Christmas) != true;
 
     private static int MaxLevel(HideoutArea area) =>
         (area.Stages ?? []).Where(s => IsManualStage(s.Value) && int.TryParse(s.Key, out _)).Select(s => int.Parse(s.Key)).DefaultIfEmpty(0).Max();
@@ -364,7 +365,7 @@ public sealed class Planner(
     {
         foreach (var area in hideoutTable.Areas)
         {
-            if (area.Type is null || area.IsEnabled == false || OutOfSeason(area))
+            if (area.IsEnabled == false || OutOfSeason(area))
             {
                 continue;
             }
@@ -378,7 +379,7 @@ public sealed class Planner(
 
             bool ready = IsReady(pmc, area, next);
 
-            bool selected = all || (wanted is { Count: > 0 } ? wanted.Contains((int)area.Type.Value) : ready);
+            bool selected = all || (wanted is { Count: > 0 } ? wanted.Contains((int)area.Type) : ready);
             if (selected)
             {
                 yield return (area, stage, next, ready);
@@ -391,7 +392,7 @@ public sealed class Planner(
     {
         var unlocked = pmc.UnlockedInfo?.UnlockedProductionRecipe ?? [];
         return (hideoutTable.Production.Recipes ?? [])
-            .Where(r => r.AreaType is not null && (pmc.Hideout?.Areas?.FirstOrDefault(a => (int)a.Type == (int)r.AreaType.Value)?.Level ?? 0) > 0)
+            .Where(r => (pmc.Hideout?.Areas?.FirstOrDefault(a => (int)a.Type == (int)r.AreaType)?.Level ?? 0) > 0)
             .Where(r => r.EndProduct == tpl && r.Continuous != true && r.IsCodeProduction != true && (r.Locked != true || unlocked.Contains(r.Id)))
             .Where(r => (r.Requirements ?? []).Where(q => q.Type == "Area").All(q =>
                 (pmc.Hideout?.Areas?.FirstOrDefault(a => (int)a.Type == q.AreaType)?.Level ?? 0) >= (q.RequiredLevel ?? 0)))
@@ -406,7 +407,7 @@ public sealed class Planner(
         double bestCost = double.MaxValue;
         foreach (var recipe in candidates)
         {
-            int runs = (int)Math.Ceiling(missing / (double)Math.Max(1, recipe.Count ?? 1));
+            int runs = (int)Math.Ceiling(missing / (double)Math.Max(1, recipe.Count));
             var fir = new Dictionary<MongoId, int>(firPool);
             var nonFir = new Dictionary<MongoId, int>(nonFirPool);
             var ingredients = new List<Need>();
@@ -430,7 +431,7 @@ public sealed class Planner(
             if (cost < bestCost)
             {
                 bestCost = cost;
-                best = new CraftPlan { Tpl = tpl.ToString(), Missing = missing, Recipe = recipe.Id.ToString(), Area = (int)(recipe.AreaType ?? 0), Runs = runs, Ingredients = ingredients };
+                best = new CraftPlan { Tpl = tpl.ToString(), Missing = missing, Recipe = recipe.Id.ToString(), Area = (int)recipe.AreaType, Runs = runs, Ingredients = ingredients };
             }
         }
 
@@ -586,6 +587,12 @@ public sealed class Planner(
         market.Flea ??= ragfairOfferService.GetOffers().Where(o => o.Items is [_]).ToLookup(o => o.Items![0].Template);
         foreach (var offer in market.Flea[tpl])
         {
+            // The game locks some items on the flea until a higher level, and the server refuses to sell them before it
+            if (!offer.IsTraderOffer() && ragfairLevels.IsLocked(offer.Items!, pmc.Info?.Level ?? 0, out _))
+            {
+                continue;
+            }
+
             if (offer.Items is not [{ } item] || item.Template != tpl || offer.SellInOnePiece == true || offer.Locked == true
                 || offer.User.Id == pmc.Id || offer.Quantity <= 0
                 || offer.Requirements?.ToList() is not [{ } pay] || !paymentHelper.IsMoneyTpl(pay.TemplateId))

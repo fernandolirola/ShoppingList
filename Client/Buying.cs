@@ -1,15 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Comfort.Common;
 using EFT;
-using Newtonsoft.Json.Linq;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Utils;
 
 namespace ShoppingList.Client;
 
-public partial class Plugin
+internal sealed partial class ListWindow
 {
     private enum BuyFail { None, Gone, Price, Money, Space, Limit, Other, Skipped }
 
@@ -72,9 +73,9 @@ public partial class Plugin
     }
 
     // Items of the run that the current plan can still buy, with the operations to do it
-    private List<(Purchase purchase, JObject op)> Pending(BuyRun run, PlanResponse plan)
+    private List<(Purchase purchase, JsonElement op)> Pending(BuyRun run, PlanResponse plan)
     {
-        var pending = new List<(Purchase, JObject)>();
+        var pending = new List<(Purchase, JsonElement)>();
         for (int i = 0; i < plan.Purchases.Count && i < plan.Operations.Count; i++)
         {
             var purchase = plan.Purchases[i];
@@ -214,7 +215,7 @@ public partial class Plugin
         catch (Exception ex)
         {
             _status = ex.Message;
-            Log.LogError(ex);
+            Plugin.LogSource.LogError(ex);
         }
         finally
         {
@@ -226,22 +227,18 @@ public partial class Plugin
         }
     }
 
-    private static async Task<IResult> Send(ClientBackendSession session, JObject op)
+    private static async Task<OpResult> Send(ClientBackendSession session, JsonElement op)
     {
         // Continuing inside the game's callback would queue the next purchase before the game finishes
         // handling this one, and a warning there clears its queue, losing that purchase
-        var source = new TaskCompletionSource<IResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        session.SendOperationRightNow(op, result => source.TrySetResult(result));
+        var source = new TaskCompletionSource<OpResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The game serializes the operation with its own Json library, so it gets one of that library's objects
+        Callback done = new Action<IResult>(result => source.TrySetResult(new OpResult(result.Succeed, result.Error)));
+        session.SendOperationRightNow(Newtonsoft.Json.Linq.JObject.Parse(op.GetRawText()), done);
         var finished = await Task.WhenAny(source.Task, Task.Delay(20000));
         await Task.Yield();
-        return finished == source.Task ? source.Task.Result : new FailedResult("Timed out");
+        return finished == source.Task ? source.Task.Result : new OpResult(false, "Timed out");
     }
 
-    private sealed class FailedResult(string error) : IResult
-    {
-        public string Error => error;
-        public bool Succeed => false;
-        public bool Failed => true;
-        public int ErrorCode => 0;
-    }
+    private sealed record OpResult(bool Succeed, string? Error);
 }

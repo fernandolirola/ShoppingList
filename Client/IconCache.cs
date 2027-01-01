@@ -47,7 +47,7 @@ internal sealed class IconCache
         }
         catch (Exception ex)
         {
-            Plugin.Log.LogWarning($"No icon for {tpl}: {ex.Message}");
+            Plugin.LogSource.LogWarning($"No icon for {tpl}: {ex.Message}");
             return null;
         }
     }

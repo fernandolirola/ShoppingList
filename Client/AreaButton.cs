@@ -1,10 +1,8 @@
 using System;
 using EFT.Hideout;
 using EFT.UI;
-using HarmonyLib;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace ShoppingList.Client;
@@ -12,8 +10,6 @@ namespace ShoppingList.Client;
 /// <summary>A copy of the area window's Close button, placed left of it, that opens the list for that area.</summary>
 internal sealed class AreaButton
 {
-    private static readonly AccessTools.FieldRef<AreaScreenSubstrate, Button> CloseButton = AccessTools.FieldRefAccess<AreaScreenSubstrate, Button>("_closeButton");
-
     private RectTransform? _close;
     private RectTransform? _rect;
     private TextMeshProUGUI? _label;
@@ -52,13 +48,13 @@ internal sealed class AreaButton
         catch (Exception ex)
         {
             _failed = true;
-            Plugin.Log.LogError($"Area button not added, using the fallback button: {ex}");
+            Plugin.LogSource.LogError($"Area button not added, using the fallback button: {ex}");
         }
     }
 
     private void Create(AreaScreenSubstrate screen, Sprite icon, Action onClick)
     {
-        var close = CloseButton(screen);
+        var close = screen._closeButton;
         _close = (RectTransform)close.transform;
         var copy = UnityEngine.Object.Instantiate(close.gameObject, close.transform.parent, false);
         copy.name = "ShoppingListAreaButton";
@@ -77,22 +73,23 @@ internal sealed class AreaButton
             UnityEngine.Object.DestroyImmediate(plate.gameObject);
         }
 
-        var cart = new GameObject("Cart", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+        var cart = new GameObject("Cart");
         cart.transform.SetParent(copy.transform, false);
         cart.transform.SetSiblingIndex(index);
-        var cartImage = cart.GetComponent<Image>();
+        var cartImage = cart.AddComponent<Image>();
         cartImage.sprite = icon;
         cartImage.color = Ui.Orange;
         cartImage.preserveAspect = true;
-        var layout = cart.GetComponent<LayoutElement>();
+        var layout = cart.AddComponent<LayoutElement>();
         layout.preferredWidth = layout.minWidth = 18;
         layout.preferredHeight = layout.minHeight = 15;
 
-        // The copy keeps the game's click wiring, so it is replaced with a handler of our own
+        // The copy keeps the game's click wiring, so it is replaced with a button of our own
         var button = copy.GetComponent<Button>();
-        button.onClick = new Button.ButtonClickedEvent();
         UnityEngine.Object.DestroyImmediate(button);
-        copy.AddComponent<ClickRelay>().OnClick = onClick;
+        button = copy.AddComponent<Button>();
+        button.transition = Selectable.Transition.None;
+        button.onClick.AddListener(onClick);
         // Raycasts need a Graphic on the object that holds the click handler
         if (copy.GetComponent<Graphic>() == null)
         {
@@ -104,19 +101,6 @@ internal sealed class AreaButton
             graphic.raycastTarget = graphic.gameObject == copy;
         }
 
-        Plugin.Log.LogInfo("Area button added");
-    }
-
-    private sealed class ClickRelay : MonoBehaviour, IPointerClickHandler
-    {
-        public Action? OnClick;
-
-        public void OnPointerClick(PointerEventData eventData)
-        {
-            if (eventData.button == PointerEventData.InputButton.Left)
-            {
-                OnClick?.Invoke();
-            }
-        }
+        Plugin.LogSource.LogInfo("Area button added");
     }
 }

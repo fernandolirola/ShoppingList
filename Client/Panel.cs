@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace ShoppingList.Client;
 
-public partial class Plugin
+internal sealed partial class ListWindow
 {
     private const float W = 760, H = 820, Pad = 20, RowH = 40;
     private static readonly HashSet<string> MoneyTpls = new() { "5449016a4bdc2d6f028b456f", "5696686a4bdc2da3298b456a", "569668774bdc2da2298b4568", "5d235b4d86f7742e017bc88a" };

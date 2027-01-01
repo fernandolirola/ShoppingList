@@ -5,23 +5,62 @@ using System.Threading.Tasks;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
+using KeyboardShortcut = BepInEx.Unity.IL2CPP.Configuration.KeyboardShortcut;
 using Comfort.Common;
 using EFT;
 using EFT.Hideout;
 using EFT.InventoryLogic;
-using HarmonyLib;
-using Newtonsoft.Json;
-using SPT.Common.Http;
-using SPT.Reflection.Utils;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using SPTushonka.Common.Http;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Utils;
 using UnityEngine;
 
 namespace ShoppingList.Client;
 
 [BepInPlugin("com.zezinho.shoppinglist", "zezinho-ShoppingList", "1.2.4")]
-public partial class Plugin : BaseUnityPlugin
+[BepInDependency("com.sptushonka.core")]
+public class Plugin : BasePlugin
 {
-    internal static ManualLogSource Log = null!;
-    private static readonly AccessTools.FieldRef<AreaScreenSubstrate, AreaData> DataToShow = AccessTools.FieldRefAccess<AreaScreenSubstrate, AreaData>("_dataToShow");
+    internal static ManualLogSource LogSource = null!;
+
+    public override void Load()
+    {
+        LogSource = Log;
+        try
+        {
+            new ScrollPatch().Enable();
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning($"The hideout may zoom while the window scrolls: {ex.Message}");
+        }
+
+        Ticker.Window = new ListWindow(Config);
+        AddComponent<Ticker>();
+    }
+}
+
+/// <summary>Unity calls this one every frame; the window itself is an ordinary class.</summary>
+public class Ticker : MonoBehaviour
+{
+    internal static ListWindow? Window;
+
+    public Ticker(IntPtr pointer) : base(pointer)
+    {
+    }
+
+    public void Update() => Window?.Update();
+
+    public void OnGUI() => Window?.OnGUI();
+}
+
+internal sealed partial class ListWindow
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { IncludeFields = true, NumberHandling = JsonNumberHandling.AllowReadingFromString };
+    private readonly GUI.WindowFunction _draw;
 
     private ConfigEntry<bool> _portuguese = null!;
     private ConfigEntry<bool> _crafts = null!;
@@ -56,30 +95,29 @@ public partial class Plugin : BaseUnityPlugin
     private Vector2 _scroll;
     private Ui _ui = null!;
 
-    private void Awake()
+    public ListWindow(ConfigFile config)
     {
-        Log = Logger;
-        _portuguese = Config.Bind("General", "Portuguese", false, "Show the panel in Portuguese");
-        _crafts = Config.Bind("General", "Buy craft ingredients", true, "For found-in-raid items with an unlocked craft, buy that craft's ingredients");
+        _portuguese = config.Bind("General", "Portuguese", false, "Show the panel in Portuguese");
+        _crafts = config.Bind("General", "Buy craft ingredients", true, "For found-in-raid items with an unlocked craft, buy that craft's ingredients");
         // New key name so existing configs drop Ctrl+L, which inspects the weapon in raid
-        _hotkey = Config.Bind("General", "Open key", new KeyboardShortcut(KeyCode.RightBracket), "Opens the shopping list in the hideout, or in raid while the inventory is open");
-        _sort = Config.Bind("General", "Sort by", SortMode.Default, "How the areas in the list are sorted");
-        _priceLimit = Config.Bind("General", "Retry price limit %", 10, new ConfigDescription("When an offer sells out while buying, a replacement is only bought automatically if it costs at most this much more. Pricier ones wait for Try again", new AcceptableValueRange<int>(0, 100)));
-        _autoRetry = Config.Bind("General", "Retry sold-out offers automatically", true, "When an offer sells out while buying, buy the next one within the retry price limit. Off: stop and let you choose Retry or Skip");
-        _hideReady = Config.Bind("General", "Hide ready items", false, "Hide requirements you already have");
+        _hotkey = config.Bind("General", "Open key", new KeyboardShortcut(KeyCode.RightBracket), "Opens the shopping list in the hideout, or in raid while the inventory is open");
+        _sort = config.Bind("General", "Sort by", SortMode.Default, "How the areas in the list are sorted");
+        _priceLimit = config.Bind("General", "Retry price limit %", 10, new ConfigDescription("When an offer sells out while buying, a replacement is only bought automatically if it costs at most this much more. Pricier ones wait for Try again", new AcceptableValueRange<int>(0, 100)));
+        _autoRetry = config.Bind("General", "Retry sold-out offers automatically", true, "When an offer sells out while buying, buy the next one within the retry price limit. Off: stop and let you choose Retry or Skip");
+        _hideReady = config.Bind("General", "Hide ready items", false, "Hide requirements you already have");
         // Kept between sessions, but not shown in the configuration manager
         var hidden = new ConfigurationManagerAttributes { Browsable = false };
-        _skippedState = Config.Bind("State", "Skipped items", "", new ConfigDescription("Items unticked in the list", null, hidden));
-        _collapsedState = Config.Bind("State", "Folded sections", "", new ConfigDescription("Areas and crafts folded in the list", null, hidden));
+        _skippedState = config.Bind("State", "Skipped items", "", new ConfigDescription("Items unticked in the list", null, hidden));
+        _collapsedState = config.Bind("State", "Folded sections", "", new ConfigDescription("Areas and crafts folded in the list", null, hidden));
         _skipped.UnionWith(_skippedState.Value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
         _collapsed.UnionWith(_collapsedState.Value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-        _targetState = Config.Bind("State", "Target levels", "", new ConfigDescription("Areas planned past their next level, as type:level", null, hidden));
+        _targetState = config.Bind("State", "Target levels", "", new ConfigDescription("Areas planned past their next level, as type:level", null, hidden));
         foreach (var pair in _targetState.Value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = pair.Split(':');
             if (parts.Length == 2 && int.TryParse(parts[0], out var type) && int.TryParse(parts[1], out var level)) _targets[type] = level;
         }
-        new Harmony("com.zezinho.shoppinglist").PatchAll(typeof(ScrollPatch));
+        _draw = new Action<int>(DrawWindow);
     }
 
     // StageAt returns an empty stage instead of null past the last level (library, cultist circle), so NextStage is never null
@@ -89,7 +127,7 @@ public partial class Plugin : BaseUnityPlugin
     private bool PT => _portuguese.Value;
     private string T(string en, string pt) => PT ? pt : en;
 
-    private void Update()
+    public void Update()
     {
         if (Time.unscaledTime >= _nextLookup)
         {
@@ -97,8 +135,8 @@ public partial class Plugin : BaseUnityPlugin
             // Scene-wide searches stutter on big raid maps, and the hideout screens do not exist there
             if (!InRaid)
             {
-                if (_areaScreen == null) _areaScreen = FindObjectOfType<AreaScreenSubstrate>(true);
-                if (_overlay == null) _overlay = FindObjectOfType<HideoutScreenOverlay>(true);
+                if (_areaScreen == null) _areaScreen = UnityEngine.Object.FindObjectOfType<AreaScreenSubstrate>(true);
+                if (_overlay == null) _overlay = UnityEngine.Object.FindObjectOfType<HideoutScreenOverlay>(true);
             }
         }
 
@@ -173,7 +211,7 @@ public partial class Plugin : BaseUnityPlugin
             foreach (var item in player.Inventory.Equipment.GetAllItems())
             {
                 if (!wanted.Contains(item.TemplateId.ToString())) continue;
-                sum = sum * 31 + item.StackObjectsCount + item.TemplateId.GetHashCode() + (item.SpawnedInSession ? 7 : 0);
+                sum = sum * 31 + item.StackObjectsCount + item.TemplateId.ToString().GetHashCode() + (item.SpawnedInSession ? 7 : 0);
             }
 
             return sum;
@@ -183,7 +221,7 @@ public partial class Plugin : BaseUnityPlugin
         {
             foreach (var item in stash.GetAllItems())
             {
-                sum = sum * 31 + item.StackObjectsCount + item.TemplateId.GetHashCode();
+                sum = sum * 31 + item.StackObjectsCount + item.TemplateId.ToString().GetHashCode();
             }
         }
 
@@ -230,7 +268,7 @@ public partial class Plugin : BaseUnityPlugin
     // In raid the list only shows with the cursor out, so clicks never reach the weapon
     private bool Shown => InHideout || InRaid && Cursor.visible;
 
-    private AreaData? OpenArea => _areaScreen != null && _areaScreen.isActiveAndEnabled ? DataToShow(_areaScreen) : null;
+    private AreaData? OpenArea => _areaScreen != null && _areaScreen.isActiveAndEnabled ? _areaScreen._dataToShow : null;
 
     private void Toggle(int? area)
     {
@@ -293,7 +331,7 @@ public partial class Plugin : BaseUnityPlugin
         catch (Exception ex)
         {
             _status = T("Could not reach the server", "Sem resposta do servidor");
-            Log.LogError(ex);
+            Plugin.LogSource.LogError(ex);
         }
         finally
         {
@@ -332,9 +370,9 @@ public partial class Plugin : BaseUnityPlugin
     private async Task<PlanResponse> RequestPlan()
     {
         var areas = _focusArea is { } one ? new List<int> { one } : _selected?.ToList() ?? new List<int>();
-        var body = JsonConvert.SerializeObject(new { areas, excludeAll = _focusArea is null && _selected is { Count: 0 }, crafts = _crafts.Value, targets = _targets, overview = _focusArea is null, raid = InRaid });
+        var body = JsonSerializer.Serialize(new { areas, excludeAll = _focusArea is null && _selected is { Count: 0 }, crafts = _crafts.Value, targets = _targets, overview = _focusArea is null, raid = InRaid });
         var json = await RequestHandler.PostJsonAsync("/shoppinglist/plan", body);
-        return JsonConvert.DeserializeObject<PlanResponse>(json) ?? new PlanResponse();
+        return JsonSerializer.Deserialize<PlanResponse>(json, JsonOptions) ?? new PlanResponse();
     }
 
     // The server plan from when the list opened in raid, counting the stash only
@@ -386,7 +424,7 @@ public partial class Plugin : BaseUnityPlugin
         };
     }
 
-    private void OnGUI()
+    public void OnGUI()
     {
         if (!Shown)
         {
@@ -424,7 +462,7 @@ public partial class Plugin : BaseUnityPlugin
 
         if (_open)
         {
-            _window = GUI.Window(0x5A5A, _window, DrawWindow, GUIContent.none, _ui.Plain);
+            _window = GUI.Window(0x5A5A, _window, _draw, GUIContent.none, _ui.Plain);
         }
 
         GUI.matrix = matrix;
@@ -444,7 +482,7 @@ public partial class Plugin : BaseUnityPlugin
         var data = Singleton<HideoutRepresentation>.Instance.AreaDatas.FirstOrDefault(a => (int)a.Template.Type == type);
         if (data == null) return;
         _open = false;
-        _overlay.AreaSelected(data, true).ContinueWith(t => Log.LogError(t.Exception), TaskContinuationOptions.OnlyOnFaulted);
+        _overlay.AreaSelected(data, true).AsManaged().ContinueWith(t => Plugin.LogSource.LogError(t.Exception), TaskContinuationOptions.OnlyOnFaulted);
     }
 
     private HashSet<string> _sameName = new();

@@ -41,9 +41,9 @@ internal sealed class ClickBlocker
         canvas.sortingOrder = 32000;
         root.AddComponent<GraphicRaycaster>();
 
-        var panel = new GameObject("Blocker", typeof(RectTransform), typeof(Image));
+        var panel = new GameObject("Blocker");
         panel.transform.SetParent(root.transform, false);
-        panel.GetComponent<Image>().color = new Color(0, 0, 0, 0);
+        panel.AddComponent<Image>().color = new Color(0, 0, 0, 0);
         _rect = (RectTransform)panel.transform;
         _rect.anchorMin = _rect.anchorMax = Vector2.zero;
         _rect.pivot = Vector2.zero;

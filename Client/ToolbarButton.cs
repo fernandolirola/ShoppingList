@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using EFT.Hideout;
-using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -10,11 +9,6 @@ namespace ShoppingList.Client;
 /// <summary>A copy of the hideout's own left toolbar button with a cart icon.</summary>
 internal sealed class ToolbarButton
 {
-    private static readonly AccessTools.FieldRef<HideoutScreenOverlay, ComplementaryButton> Customization = AccessTools.FieldRefAccess<HideoutScreenOverlay, ComplementaryButton>("_customizationButton");
-    private static readonly AccessTools.FieldRef<HideoutScreenOverlay, ComplementaryButton> Generator = AccessTools.FieldRefAccess<HideoutScreenOverlay, ComplementaryButton>("_generatorButton");
-    private static readonly AccessTools.FieldRef<ComplementaryButton, Sprite> DefaultIcon = AccessTools.FieldRefAccess<ComplementaryButton, Sprite>("_defaultIcon");
-    private static readonly AccessTools.FieldRef<ComplementaryButton, bool> IsSelected = AccessTools.FieldRefAccess<ComplementaryButton, bool>("_isSelected");
-    private static readonly AccessTools.FieldRef<ComplementaryButton, Sprite> SelectedIcon = AccessTools.FieldRefAccess<ComplementaryButton, Sprite>("_selectedIcon");
 
     private ComplementaryButton? _button;
     private ComplementaryButton? _template;
@@ -45,7 +39,7 @@ internal sealed class ToolbarButton
             }
 
             // Follows the window like the customization button follows its panel, so closing it any other way clears the highlight
-            if (_button != null && _button.gameObject.activeSelf && IsSelected(_button) != open)
+            if (_button != null && _button.gameObject.activeSelf && _button._isSelected != open)
             {
                 _button.SetSelectedStatus(open);
             }
@@ -53,14 +47,14 @@ internal sealed class ToolbarButton
         catch (Exception ex)
         {
             _failed = true;
-            Plugin.Log.LogError($"Toolbar button not added, using the fallback button: {ex}");
+            Plugin.LogSource.LogError($"Toolbar button not added, using the fallback button: {ex}");
         }
     }
 
     private void Create(HideoutScreenOverlay overlay, Func<string> tooltip, Action onClick)
     {
-        _template = Customization(overlay);
-        var generator = Generator(overlay);
+        _template = overlay._customizationButton;
+        var generator = overlay._generatorButton;
         var copy = UnityEngine.Object.Instantiate(_template.gameObject, _template.transform.parent, false);
         copy.name = "ShoppingListButton";
         _button = copy.GetComponent<ComplementaryButton>();
@@ -76,16 +70,16 @@ internal sealed class ToolbarButton
 
         copy.transform.SetSiblingIndex(last.GetSiblingIndex() + 1);
 
-        var sprite = LoadIcon(DefaultIcon(_template));
-        DefaultIcon(_button) = sprite;
-        SelectedIcon(_button) = sprite;
+        var sprite = LoadIcon(_template._defaultIcon);
+        _button._defaultIcon = sprite;
+        _button._selectedIcon = sprite;
         _button.SetIcon(sprite);
         Show(tooltip, onClick);
     }
 
     private void Show(Func<string> tooltip, Action onClick)
     {
-        _button!.Show(_ => onClick());
+        _button!.Show(new Action<bool>(_ => onClick()));
         _button.SetTooltipMessages(tooltip, tooltip);
         _button.SetSelectedStatus(false);
     }
