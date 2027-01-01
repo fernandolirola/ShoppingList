@@ -20,7 +20,7 @@ using UnityEngine;
 
 namespace ShoppingList.Client;
 
-[BepInPlugin("com.zezinho.shoppinglist", "zezinho-ShoppingList", "1.2.4")]
+[BepInPlugin("com.zezinho.shoppinglist", "zezinho-ShoppingList", "1.3.0")]
 [BepInDependency("com.sptushonka.core")]
 public class Plugin : BasePlugin
 {

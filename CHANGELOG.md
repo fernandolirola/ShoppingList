@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- Now works on 5.0. On 4.1, keep using 1.2.4.
+
 ## 1.2.4
 
 - With BetterFlea, items no longer show as "Not for sale" or "Partly for sale" when the flea has offers for them.

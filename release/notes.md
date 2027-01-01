@@ -1,1 +1,1 @@
-- With BetterFlea, items no longer show as "Not for sale" or "Partly for sale" when the flea has offers for them.
+- Now works on 5.0. On 4.1, keep using 1.2.4.
