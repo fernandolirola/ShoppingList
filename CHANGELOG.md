@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Fixed the list sometimes acting as if you were in a raid while you were in the hideout, which blocked buying.
+
 ## 1.3.0
 
 - Now works on 5.0. On 4.1, keep using 1.2.4.

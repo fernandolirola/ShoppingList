@@ -20,7 +20,7 @@ using UnityEngine;
 
 namespace ShoppingList.Client;
 
-[BepInPlugin("com.zezinho.shoppinglist", "zezinho-ShoppingList", "1.3.0")]
+[BepInPlugin("com.zezinho.shoppinglist", "zezinho-ShoppingList", "1.3.1")]
 [BepInDependency("com.sptushonka.core")]
 public class Plugin : BasePlugin
 {
@@ -259,9 +259,10 @@ internal sealed partial class ListWindow
 
     private bool InHideout => _overlay != null && _overlay.isActiveAndEnabled;
 
-    private static Player? RaidPlayer => Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is { } world && world is not HideoutGameWorld ? world.MainPlayer : null;
+    // The hideout screen wins: it is never open in a raid, while the world can look like a raid's depending on other mods
+    private Player? RaidPlayer => !InHideout && Singleton<GameWorld>.Instantiated && Singleton<GameWorld>.Instance is { } world && world.TryCast<HideoutGameWorld>() is null ? world.MainPlayer : null;
 
-    private static bool InRaid => RaidPlayer != null;
+    private bool InRaid => RaidPlayer != null;
 
     private bool Active => InHideout || InRaid;
 
@@ -380,7 +381,7 @@ internal sealed partial class ListWindow
 
     // Same order as the server: the stash is used first, then FIR needs take what you carry before the rest,
     // and later levels only get what is left
-    private static PlanResponse WithCarried(PlanResponse stashPlan)
+    private PlanResponse WithCarried(PlanResponse stashPlan)
     {
         var fir = new Dictionary<string, int>();
         var nonFir = new Dictionary<string, int>();
