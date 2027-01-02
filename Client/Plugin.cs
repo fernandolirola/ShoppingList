@@ -20,7 +20,7 @@ using UnityEngine;
 
 namespace ShoppingList.Client;
 
-[BepInPlugin("com.zezinho.shoppinglist", "zezinho-ShoppingList", "1.3.1")]
+[BepInPlugin("com.zezinho.shoppinglist", "zezinho-ShoppingList", "1.3.2")]
 [BepInDependency("com.sptushonka.core")]
 public class Plugin : BasePlugin
 {
@@ -140,7 +140,7 @@ internal sealed partial class ListWindow
             }
         }
 
-        if (!Active && _open)
+        if (_open && !Active)
         {
             _open = false;
         }
@@ -149,8 +149,7 @@ internal sealed partial class ListWindow
         {
             var area = OpenArea;
             bool canUpgrade = CanUpgrade(area);
-            _areaIcon ??= ToolbarButton.CartSprite();
-            _areaButton.Sync(_areaScreen, canUpgrade, T("Shopping list", "Lista de compras"), _areaIcon, () =>
+            _areaButton.Sync(_areaScreen, canUpgrade, T("Shopping list", "Lista de compras"), () =>
             {
                 if (OpenArea is { } open) Toggle((int)open.Template.Type);
             });
@@ -161,7 +160,7 @@ internal sealed partial class ListWindow
             _toolbar.Sync(_overlay, _open, () => T("Shopping list", "Lista de compras"), () => Toggle(null));
         }
 
-        if (Active && _hotkey.Value.IsDown())
+        if (_hotkey.Value.IsDown() && Active)
         {
             Toggle(null);
         }
@@ -194,7 +193,9 @@ internal sealed partial class ListWindow
         }
 
         ScrollPatch.Blocked = _open && InHideout;
-        _blocker.Sync(_open && Shown, new Rect(_window.x * Ui.Scale, _window.y * Ui.Scale, _window.width * Ui.Scale, _window.height * Ui.Scale));
+        bool shown = _open && Shown;
+        float scale = shown ? Ui.Scale : 0;
+        _blocker.Sync(shown, new Rect(_window.x * scale, _window.y * scale, _window.width * scale, _window.height * scale));
     }
 
     private long _signature;
@@ -210,8 +211,9 @@ internal sealed partial class ListWindow
             var wanted = WantedTpls();
             foreach (var item in player.Inventory.Equipment.GetAllItems())
             {
-                if (!wanted.Contains(item.TemplateId.ToString())) continue;
-                sum = sum * 31 + item.StackObjectsCount + item.TemplateId.ToString().GetHashCode() + (item.SpawnedInSession ? 7 : 0);
+                string tpl = item.TemplateId.ToString();
+                if (!wanted.Contains(tpl)) continue;
+                sum = sum * 31 + item.StackObjectsCount + tpl.GetHashCode() + (item.SpawnedInSession ? 7 : 0);
             }
 
             return sum;
@@ -255,7 +257,6 @@ internal sealed partial class ListWindow
 
     private readonly AreaButton _areaButton = new();
     private readonly ClickBlocker _blocker = new();
-    private Sprite? _areaIcon;
 
     private bool InHideout => _overlay != null && _overlay.isActiveAndEnabled;
 
@@ -267,7 +268,7 @@ internal sealed partial class ListWindow
     private bool Active => InHideout || InRaid;
 
     // In raid the list only shows with the cursor out, so clicks never reach the weapon
-    private bool Shown => InHideout || InRaid && Cursor.visible;
+    private bool Shown => InHideout || Cursor.visible && InRaid;
 
     private AreaData? OpenArea => _areaScreen != null && _areaScreen.isActiveAndEnabled ? _areaScreen._dataToShow : null;
 
@@ -297,6 +298,8 @@ internal sealed partial class ListWindow
         _status = "";
         _confirming = false;
         _scroll = Vector2.zero;
+        // The plan requested below already sees the current stash
+        _signatureKnown = false;
         _window.x = (Screen.width / Ui.Scale - _window.width) / 2;
         _window.y = (Screen.height / Ui.Scale - _window.height) / 2;
         Refresh();
@@ -318,11 +321,8 @@ internal sealed partial class ListWindow
             _stashPlan = InRaid ? plan : null;
             _raw = InRaid ? WithCarried(plan) : plan;
             ApplySkips();
-            if (_plan!.Error != null)
-            {
-                _status = _plan.Error;
-            }
-            else if (_focusArea is null)
+            _status = _plan!.Error ?? "";
+            if (_plan.Error is null && _focusArea is null)
             {
                 if (_selected is null) _selected = new HashSet<int>(_plan.Areas.Select(a => a.Type));
                 _allAreas = _plan.AvailableAreas;
@@ -331,13 +331,21 @@ internal sealed partial class ListWindow
         }
         catch (Exception ex)
         {
-            _status = T("Could not reach the server", "Sem resposta do servidor");
+            if (request == _requests) _status = T("Could not reach the server", "Sem resposta do servidor");
             Plugin.LogSource.LogError(ex);
         }
         finally
         {
-            _busy = false;
+            // An older request ending must not allow buying while the newest plan is still on its way
+            if (request == _requests) _busy = false;
         }
+    }
+
+    private void SkipsChanged()
+    {
+        ApplySkips();
+        // Only the server knows how many dollars or euros the ticked items still need
+        if (!InRaid && _raw?.Purchases.Any(p => p.Currency is Usd or Eur) == true) Refresh();
     }
 
     // The server sends one operation per purchase, in the same order, so unticked items are dropped pairwise
@@ -350,7 +358,10 @@ internal sealed partial class ListWindow
             return;
         }
 
-        var plan = new PlanResponse { AvailableAreas = _raw.AvailableAreas, Error = _raw.Error, Areas = _raw.Areas, Crafts = _raw.Crafts, Future = _raw.Future, Unavailable = _raw.Unavailable, Money = _raw.Money, FleaUnlocked = _raw.FleaUnlocked };
+        var plan = _raw.Clone();
+        plan.Purchases = new List<Purchase>();
+        plan.Operations = new List<JsonElement>();
+        plan.Cost = new Dictionary<string, long>();
         for (int i = 0; i < _raw.Purchases.Count && i < _raw.Operations.Count; i++)
         {
             var purchase = _raw.Purchases[i];
@@ -362,7 +373,6 @@ internal sealed partial class ListWindow
             plan.Purchases.Add(purchase);
             plan.Operations.Add(_raw.Operations[i]);
             plan.Cost[purchase.Currency] = plan.Cost.TryGetValue(purchase.Currency, out var sum) ? sum + purchase.Price : purchase.Price;
-            plan.TotalRub += purchase.Rub;
         }
 
         _plan = plan;
@@ -371,7 +381,7 @@ internal sealed partial class ListWindow
     private async Task<PlanResponse> RequestPlan()
     {
         var areas = _focusArea is { } one ? new List<int> { one } : _selected?.ToList() ?? new List<int>();
-        var body = JsonSerializer.Serialize(new { areas, excludeAll = _focusArea is null && _selected is { Count: 0 }, crafts = _crafts.Value, targets = _targets, overview = _focusArea is null, raid = InRaid });
+        var body = JsonSerializer.Serialize(new { areas, excludeAll = _focusArea is null && _selected is { Count: 0 }, crafts = _crafts.Value, targets = _targets, skipped = _skipped, overview = _focusArea is null, raid = InRaid });
         var json = await RequestHandler.PostJsonAsync("/shoppinglist/plan", body);
         return JsonSerializer.Deserialize<PlanResponse>(json, JsonOptions) ?? new PlanResponse();
     }
@@ -379,7 +389,7 @@ internal sealed partial class ListWindow
     // The server plan from when the list opened in raid, counting the stash only
     private PlanResponse? _stashPlan;
 
-    // Same order as the server: the stash is used first, then FIR needs take what you carry before the rest,
+    // Same order as the server: the stash is used first, then FIR needs take what you carry before the rest (which uses plain items first),
     // and later levels only get what is left
     private PlanResponse WithCarried(PlanResponse stashPlan)
     {
@@ -403,31 +413,34 @@ internal sealed partial class ListWindow
             return count - used;
         }
 
-        static Need Copy(Need n) => new() { Tpl = n.Tpl, Required = n.Required, Have = n.Have, Donated = n.Donated, Missing = n.Missing, Fir = n.Fir, Tool = n.Tool, Plan = n.Plan, Rarity = n.Rarity };
-        static AreaPlan CopyArea(AreaPlan a) => new() { Type = a.Type, Level = a.Level, Ready = a.Ready, MaxLevel = a.MaxLevel, Locks = a.Locks, Items = a.Items.Select(Copy).ToList() };
+        static AreaPlan CopyArea(AreaPlan a)
+        {
+            var copy = a.Clone();
+            copy.Items = a.Items.Select(n => n.Clone()).ToList();
+            return copy;
+        }
 
         var areas = stashPlan.Areas.Select(CopyArea).ToList();
         var future = stashPlan.Future.Select(CopyArea).ToList();
         var needs = areas.SelectMany(a => a.Items).OrderByDescending(n => n.Fir).Concat(future.SelectMany(a => a.Items));
         foreach (var need in needs.Where(n => n.Missing > 0 && !MoneyTpls.Contains(n.Tpl)))
         {
-            int missing = need.Fir ? Take(fir, need.Tpl, need.Missing) : Take(nonFir, need.Tpl, Take(fir, need.Tpl, need.Missing));
+            int missing = need.Fir ? Take(fir, need.Tpl, need.Missing) : Take(fir, need.Tpl, Take(nonFir, need.Tpl, need.Missing));
             need.Carried = need.Missing - missing;
             need.Have += need.Carried;
             need.Missing = missing;
             if (missing == 0) need.Plan = "ok";
         }
 
-        return new PlanResponse
-        {
-            AvailableAreas = stashPlan.AvailableAreas, Error = stashPlan.Error, Areas = areas, Future = future, Crafts = stashPlan.Crafts, Purchases = stashPlan.Purchases, Operations = stashPlan.Operations,
-            Unavailable = stashPlan.Unavailable, Cost = stashPlan.Cost, Money = stashPlan.Money, TotalRub = stashPlan.TotalRub, FleaUnlocked = stashPlan.FleaUnlocked,
-        };
+        var result = stashPlan.Clone();
+        result.Areas = areas;
+        result.Future = future;
+        return result;
     }
 
     public void OnGUI()
     {
-        if (!Shown)
+        if (!_open && !InHideout || !Shown)
         {
             return;
         }
@@ -503,9 +516,9 @@ internal sealed partial class ListWindow
 
     private static string Currency(string tpl) => tpl switch
     {
-        "5449016a4bdc2d6f028b456f" => "₽",
-        "5696686a4bdc2da3298b456a" => "$",
-        "569668774bdc2da2298b4568" => "€",
+        Rub => "₽",
+        Usd => "$",
+        Eur => "€",
         _ => Name(tpl),
     };
 }

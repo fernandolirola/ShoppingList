@@ -39,6 +39,12 @@ Recipe("[{\"type\":\"Area\",\"areaType\":19,\"requiredLevel\":2}]");
 Check(Craft(1) is null, "station below recipe level rejected");
 Check(Craft(1, true) is null, "unfinished upgrade does not unlock next-level craft");
 Check(Craft(2) is CraftPlan, "recipe level met");
+Recipe("[{\"type\":\"Item\",\"templateId\":\"5734795124597738002c6176\",\"count\":1}]");
+var tape = new MongoId("5734795124597738002c6176");
+var firStock = new Dictionary<MongoId,int> { [tape] = 1 };
+var plainStock = new Dictionary<MongoId,int> { [tape] = 1 };
+typeof(Planner).GetMethod("PlanCraft", flags)!.Invoke(Create(), [Profile(2), new MongoId(tpl), 1, firStock, plainStock, null]);
+Check(firStock[tape] == 1 && plainStock[tape] == 0, "crafts use up plain items before found-in-raid ones");
 Recipe(locked: true);
 Check(Craft(2) is null, "locked recipe stays hidden");
 var select = typeof(Planner).GetMethod("SelectAreas", flags)!;
@@ -50,7 +56,10 @@ Check(Count(false, [-1]) == 0, "empty selection plans no purchases");
 PlanResponse Future(int type, int next, Dictionary<int, int> targets) {
  var response = new PlanResponse();
  response.Areas.Add(new AreaPlan { Type = type, Level = next });
- typeof(Planner).GetMethod("PlanFuture", flags)!.Invoke(Create(), [Profile(next - 1), new PlanRequest { Targets = targets }, response, new Dictionary<MongoId,int>(), new Dictionary<MongoId,int>(), new Dictionary<MongoId,(int, int)>()]);
+ var request = new PlanRequest { Targets = targets };
+ var levels = typeof(Planner).GetMethod("FutureLevels", flags)!.Invoke(Create(), [request, response])!;
+ levels = typeof(Enumerable).GetMethod("ToList")!.MakeGenericMethod(levels.GetType().GetInterfaces().Single(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)).GetGenericArguments()).Invoke(null, [levels])!;
+ typeof(Planner).GetMethod("PlanFuture", flags)!.Invoke(Create(), [Profile(next - 1), levels, response, new Dictionary<MongoId,int>(), new Dictionary<MongoId,int>(), new Dictionary<MongoId,(int, int)>()]);
  return response;
 }
 var future = Future(19, 1, new() { [19] = 2 });
@@ -77,8 +86,25 @@ foreach (var t in new[] { tpl, "5696686a4bdc2da3298b456a" })
  order.Purchases.Add(new Purchase { Tpl = t, Count = 1 });
  order.Operations.Add(new Dictionary<string, object> { ["tpl"] = t });
 }
-typeof(Planner).GetMethod("BuyCurrencyForPurchases", flags)!.Invoke(Create(), [order, null, new Dictionary<MongoId,int>(), new Dictionary<MongoId,int>()]);
+typeof(Planner).GetMethod("BuyCurrencyForPurchases", flags)!.Invoke(Create(), [order, null, new Dictionary<MongoId,int>(), new Dictionary<MongoId,int>(), new List<string>()]);
 Check(order.Purchases[0].Tpl == "5696686a4bdc2da3298b456a" && (string)order.Operations[0]["tpl"] == order.Purchases[0].Tpl, "currency is bought first, with its operation");
+var usd = new PlanResponse();
+usd.Purchases.Add(new Purchase { Tpl = tpl, Count = 1, Currency = "5696686a4bdc2da3298b456a", Price = 50 });
+usd.Operations.Add(new Dictionary<string, object>());
+bool askedOffers = false;
+object OffersCall(List<string> skipped) {
+ askedOffers = false;
+ var pools = new Dictionary<MongoId,int>();
+ var method = typeof(Planner).GetMethod("BuyCurrencyForPurchases", flags)!;
+ var offerList = method.GetParameters()[1].ParameterType.GetGenericArguments()[1];
+ var id = System.Linq.Expressions.Expression.Parameter(typeof(MongoId));
+ var body = System.Linq.Expressions.Expression.Block(System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant((Action)(() => askedOffers = true))), System.Linq.Expressions.Expression.New(offerList));
+ return method.Invoke(Create(), [usd, System.Linq.Expressions.Expression.Lambda(method.GetParameters()[1].ParameterType, body, id).Compile(), pools, pools, skipped])!;
+}
+OffersCall([tpl]);
+Check(!askedOffers, "no dollars are bought for unticked items");
+OffersCall([]);
+Check(askedOffers && usd.Unavailable.Single().Missing == 50, "missing dollars are bought for ticked items");
 Console.WriteLine($"{checks} regression checks passed");
 
 

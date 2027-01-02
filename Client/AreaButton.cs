@@ -1,6 +1,5 @@
 using System;
 using EFT.Hideout;
-using EFT.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -10,6 +9,8 @@ namespace ShoppingList.Client;
 /// <summary>A copy of the area window's Close button, placed left of it, that opens the list for that area.</summary>
 internal sealed class AreaButton
 {
+    private const float IconSize = 18, Gap = 6, Padding = 5;
+
     private RectTransform? _close;
     private RectTransform? _rect;
     private TextMeshProUGUI? _label;
@@ -17,7 +18,7 @@ internal sealed class AreaButton
 
     public bool Exists => _rect != null;
 
-    public void Sync(AreaScreenSubstrate screen, bool visible, string text, Sprite icon, Action onClick)
+    public void Sync(AreaScreenSubstrate screen, bool visible, string text, Action onClick)
     {
         if (_failed)
         {
@@ -28,7 +29,7 @@ internal sealed class AreaButton
         {
             if (_rect == null)
             {
-                Create(screen, icon, onClick);
+                Create(screen, onClick);
             }
 
             _rect!.gameObject.SetActive(visible);
@@ -40,49 +41,49 @@ internal sealed class AreaButton
             if (_label!.text != text)
             {
                 _label.text = text;
+                float width = Mathf.Ceil(_label.GetPreferredValues(text).x);
+                _label.rectTransform.sizeDelta = new Vector2(width, _close!.rect.height);
+                _rect.sizeDelta = new Vector2(Padding + IconSize + Gap + width + Padding, _close.rect.height);
             }
 
-            // The Close button sizes itself to its text, so follow its left edge every frame
             _rect.anchoredPosition = new Vector2(_close!.anchoredPosition.x - _close.rect.width - 10, _close.anchoredPosition.y);
         }
         catch (Exception ex)
         {
             _failed = true;
+            // The fallback button only shows when this one does not exist
+            if (_rect != null) UnityEngine.Object.Destroy(_rect.gameObject);
+            _rect = null;
             Plugin.LogSource.LogError($"Area button not added, using the fallback button: {ex}");
         }
     }
 
-    private void Create(AreaScreenSubstrate screen, Sprite icon, Action onClick)
+    private void Create(AreaScreenSubstrate screen, Action onClick)
     {
         var close = screen._closeButton;
         _close = (RectTransform)close.transform;
         var copy = UnityEngine.Object.Instantiate(close.gameObject, close.transform.parent, false);
         copy.name = "ShoppingListAreaButton";
         _rect = (RectTransform)copy.transform;
-        foreach (var localized in copy.GetComponentsInChildren<LocalizedText>(true))
+        // The Close button is only a red X, without text or a layout group, so the icon and label are our own
+        for (int i = copy.transform.childCount - 1; i >= 0; i--)
         {
-            UnityEngine.Object.DestroyImmediate(localized);
+            UnityEngine.Object.DestroyImmediate(copy.transform.GetChild(i).gameObject);
         }
 
-        _label = copy.GetComponentInChildren<TextMeshProUGUI>(true);
-        // The red close plate doesn't take a new sprite or color, so it is swapped for a cart icon of our own
-        var plate = copy.transform.Find("RedButton");
-        int index = plate != null ? plate.GetSiblingIndex() : copy.transform.childCount;
-        if (plate != null)
-        {
-            UnityEngine.Object.DestroyImmediate(plate.gameObject);
-        }
-
-        var cart = new GameObject("Cart");
-        cart.transform.SetParent(copy.transform, false);
-        cart.transform.SetSiblingIndex(index);
-        var cartImage = cart.AddComponent<Image>();
-        cartImage.sprite = icon;
+        var cart = AddChild("Cart", Padding);
+        cart.sizeDelta = new Vector2(IconSize, IconSize);
+        var cartImage = cart.gameObject.AddComponent<Image>();
+        cartImage.sprite = ToolbarButton.CartSprite();
         cartImage.color = Ui.Orange;
         cartImage.preserveAspect = true;
-        var layout = cart.AddComponent<LayoutElement>();
-        layout.preferredWidth = layout.minWidth = 18;
-        layout.preferredHeight = layout.minHeight = 15;
+
+        var font = screen.GetComponentInChildren<TextMeshProUGUI>(true).font;
+        _label = AddChild("Label", Padding + IconSize + Gap).gameObject.AddComponent<TextMeshProUGUI>();
+        _label.font = font;
+        _label.fontSize = 15;
+        _label.enableWordWrapping = false;
+        _label.alignment = TextAlignmentOptions.Left;
 
         // The copy keeps the game's click wiring, so it is replaced with a button of our own
         var button = copy.GetComponent<Button>();
@@ -102,5 +103,15 @@ internal sealed class AreaButton
         }
 
         Plugin.LogSource.LogInfo("Area button added");
+    }
+
+    // Anchored to the middle of the button's left edge
+    private RectTransform AddChild(string name, float x)
+    {
+        var child = new GameObject(name).AddComponent<RectTransform>();
+        child.SetParent(_rect, false);
+        child.anchorMin = child.anchorMax = child.pivot = new Vector2(0, 0.5f);
+        child.anchoredPosition = new Vector2(x, 0);
+        return child;
     }
 }

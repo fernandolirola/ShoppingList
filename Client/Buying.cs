@@ -41,7 +41,7 @@ internal sealed partial class ListWindow
         public HashSet<string>? Only;
         // A currency counts as one item, or a few thousand dollars would swamp the progress bar
         public int Planned => Items.Sum(s => Units(s.Key, s.Value.Planned));
-        public int Bought => Items.Sum(s => MoneyTpls.Contains(s.Key) ? (s.Value.Bought >= s.Value.Planned ? 1 : 0) : Math.Min(s.Value.Bought, s.Value.Planned));
+        public int Bought => Items.Sum(s => UnitsDone(s.Key, s.Value.Bought, s.Value.Planned));
     }
 
     private BuyRun? _run;
@@ -51,8 +51,17 @@ internal sealed partial class ListWindow
 
     private static bool Retryable(BuyFail fail) => fail is BuyFail.None or BuyFail.Gone or BuyFail.Price or BuyFail.Other;
 
-    private static BuyFail Classify(string? error)
+    private static BuyFail Classify(string? error, int code)
     {
+        // The server's texts come in its own language, so its error codes go first
+        switch (code)
+        {
+            case 1505: return BuyFail.Space;
+            case 1503 or 1506 or 1507: return BuyFail.Gone;
+            // Only a failed payment uses the general trading error
+            case 500: return BuyFail.Money;
+        }
+
         bool Has(string s) => error?.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0;
         if (Has("space")) return BuyFail.Space;
         if (Has("money")) return BuyFail.Money;
@@ -184,7 +193,7 @@ internal sealed partial class ListWindow
                         continue;
                     }
 
-                    state.Fail = Classify(result.Error);
+                    state.Fail = Classify(result.Error, result.Code);
                     state.Error = result.Error ?? "";
                     if (state.Fail is BuyFail.Space or BuyFail.Money)
                     {
@@ -233,12 +242,12 @@ internal sealed partial class ListWindow
         // handling this one, and a warning there clears its queue, losing that purchase
         var source = new TaskCompletionSource<OpResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         // The game serializes the operation with its own Json library, so it gets one of that library's objects
-        Callback done = new Action<IResult>(result => source.TrySetResult(new OpResult(result.Succeed, result.Error)));
+        Callback done = new Action<IResult>(result => source.TrySetResult(new OpResult(result.Succeed, result.Error, result.ErrorCode)));
         session.SendOperationRightNow(Newtonsoft.Json.Linq.JObject.Parse(op.GetRawText()), done);
         var finished = await Task.WhenAny(source.Task, Task.Delay(20000));
         await Task.Yield();
-        return finished == source.Task ? source.Task.Result : new OpResult(false, "Timed out");
+        return finished == source.Task ? source.Task.Result : new OpResult(false, "Timed out", 0);
     }
 
-    private sealed record OpResult(bool Succeed, string? Error);
+    private sealed record OpResult(bool Succeed, string? Error, int Code);
 }

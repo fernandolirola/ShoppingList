@@ -11,6 +11,8 @@ public record PlanRequest : IRequestData
     [JsonPropertyName("crafts")] public bool Crafts { get; init; } = true;
     // Area type to the highest level to buy for; areas left out stop at their next level
     [JsonPropertyName("targets")] public Dictionary<int, int>? Targets { get; init; }
+    // Items unticked in the list: planned, but no dollars or euros are bought to pay for them
+    [JsonPropertyName("skipped")] public List<string>? Skipped { get; init; }
     // The overview also lists later levels of areas that are not ready yet
     [JsonPropertyName("overview")] public bool Overview { get; init; }
     // Nothing can be bought in raid, so the offer search is skipped
@@ -27,7 +29,6 @@ public record PlanResponse
     [JsonPropertyName("unavailable")] public List<Need> Unavailable { get; init; } = [];
     [JsonPropertyName("cost")] public Dictionary<string, long> Cost { get; init; } = [];
     [JsonPropertyName("money")] public Dictionary<string, long> Money { get; init; } = [];
-    [JsonPropertyName("totalRub")] public long TotalRub { get; set; }
     [JsonPropertyName("fleaUnlocked")] public bool FleaUnlocked { get; set; }
     [JsonPropertyName("operations")] public List<Dictionary<string, object>> Operations { get; init; } = [];
 }
@@ -56,7 +57,6 @@ public record CraftPlan
 {
     [JsonPropertyName("tpl")] public string Tpl { get; init; } = "";
     [JsonPropertyName("missing")] public int Missing { get; init; }
-    [JsonPropertyName("recipe")] public string Recipe { get; init; } = "";
     [JsonPropertyName("area")] public int Area { get; init; }
     [JsonPropertyName("runs")] public int Runs { get; init; }
     [JsonPropertyName("ingredients")] public List<Need> Ingredients { get; init; } = [];

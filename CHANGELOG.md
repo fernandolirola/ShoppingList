@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.2
+
+- Fixed the "Shopping list" button in an area's window showing as a large cart on top of the close button.
+- Trader items are no longer counted a second time through the flea market. Going past a trader's buy limit made the purchase fail and skipped the other flea offers for that item.
+- Game editions with higher trader buy limits now get their full limit.
+- "No space", "no money" and "sold out" are now recognized when the server is not in English, so buying stops when your stash is full or your money runs out.
+- Requirements that accept any item now use your items that were not found in raid first, and keep the found-in-raid ones for upgrades that need them.
+- Dollars and euros are no longer bought to pay for items you unticked.
+- After quick clicks, the buy button waits for the newest list.
+- "Could not reach the server" now goes away after a successful refresh.
+
 ## 1.3.1
 
 - Fixed the list sometimes acting as if you were in a raid while you were in the hideout, which blocked buying.

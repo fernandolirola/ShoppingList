@@ -9,7 +9,8 @@ namespace ShoppingList.Client;
 internal sealed partial class ListWindow
 {
     private const float W = 760, H = 820, Pad = 20, RowH = 40;
-    private static readonly HashSet<string> MoneyTpls = new() { "5449016a4bdc2d6f028b456f", "5696686a4bdc2da3298b456a", "569668774bdc2da2298b4568", "5d235b4d86f7742e017bc88a" };
+    private const string Rub = "5449016a4bdc2d6f028b456f", Usd = "5696686a4bdc2da3298b456a", Eur = "569668774bdc2da2298b4568";
+    private static readonly HashSet<string> MoneyTpls = new() { Rub, Usd, Eur, "5d235b4d86f7742e017bc88a" };
 
     private readonly IconCache _icons = new();
     private bool _confirming;
@@ -74,15 +75,11 @@ internal sealed partial class ListWindow
         var ui = _ui;
         GUI.Label(new Rect(Pad, 16, 300, 14), "Z E Z I N H O ' S", ui.Brand);
         GUI.Label(new Rect(Pad, 32, 420, 30), T("SHOPPING LIST", "LISTA DE COMPRAS"), ui.Title);
-        if (_focusArea is { } area)
+        string subtitle = _focusArea is { } area ? ((EAreaType)area).LocalizeAreaName() : InRaid ? T("In raid", "Na raid") : "";
+        if (subtitle.Length > 0)
         {
             var titleWidth = ui.Title.CalcSize(new GUIContent(T("SHOPPING LIST", "LISTA DE COMPRAS"))).x;
-            GUI.Label(new Rect(Pad + titleWidth + 12, 36, 300, 26), "/  " + ((EAreaType)area).LocalizeAreaName(), ui.Subtitle);
-        }
-        else if (InRaid)
-        {
-            var titleWidth = ui.Title.CalcSize(new GUIContent(T("SHOPPING LIST", "LISTA DE COMPRAS"))).x;
-            GUI.Label(new Rect(Pad + titleWidth + 12, 36, 200, 26), "/  " + T("In raid", "Na raid"), ui.Subtitle);
+            GUI.Label(new Rect(Pad + titleWidth + 12, 36, 300, 26), "/  " + subtitle, ui.Subtitle);
         }
 
         // All available, reset, refresh, language switch and close
@@ -143,17 +140,16 @@ internal sealed partial class ListWindow
         float gap = 10, w = (r.width - gap * 2) / 3;
         int items = plan is null ? 0 : ItemCount(plan.Purchases);
         bool enough = plan is null || !Shortfall(plan).Any();
-        string rub = MoneyTpls.First();
         // Roubles stay big; dollars and euros go small on the label line so the card never overflows
-        var others = plan is null ? new List<string>() : plan.Cost.Keys.Where(c => c != rub).ToList();
+        var others = plan is null ? new List<string>() : plan.Cost.Keys.Where(c => c != Rub).ToList();
         long Have(string c) => plan!.Money.TryGetValue(c, out var have) ? have : 0;
         string Others(Func<string, long> amount) => string.Join("  ", others.Select(c => $"+ {Currency(c)}{Short(amount(c))}").ToArray());
 
         Chip(new Rect(r.x, r.y, w, r.height), T("ITEMS TO BUY", "ITENS A COMPRAR"), items.ToString(), "", Ui.Cream);
         Chip(new Rect(r.x + w + gap, r.y, w, r.height), T("TOTAL COST", "CUSTO TOTAL"),
-            plan is null ? "-" : $"{Short(plan.Cost.TryGetValue(rub, out var cost) ? cost : 0)} ₽", plan is null ? "" : Others(c => plan.Cost[c]), Ui.Orange);
+            plan is null ? "-" : $"{Short(plan.Cost.TryGetValue(Rub, out var cost) ? cost : 0)} ₽", plan is null ? "" : Others(c => plan.Cost[c]), Ui.Orange);
         Chip(new Rect(r.x + (w + gap) * 2, r.y, w, r.height), T("YOUR MONEY", "SEU DINHEIRO"),
-            plan is null ? "-" : $"{Short(Have(rub))} ₽", plan is null ? "" : Others(Have), enough ? Ui.Green : Ui.Red);
+            plan is null ? "-" : $"{Short(Have(Rub))} ₽", plan is null ? "" : Others(Have), enough ? Ui.Green : Ui.Red);
 
         void Chip(Rect c, string label, string value, string extra, Color color)
         {
@@ -172,11 +168,13 @@ internal sealed partial class ListWindow
     // Dollars and euros are bought by the thousand, so a currency counts as one item, not one per unit
     private static int Units(string tpl, int count) => MoneyTpls.Contains(tpl) ? (count > 0 ? 1 : 0) : count;
 
+    private static int UnitsDone(string tpl, int got, int planned) => MoneyTpls.Contains(tpl) ? (got >= planned ? 1 : 0) : Math.Min(got, planned);
+
     private static int ItemCount(IEnumerable<Purchase> purchases) => purchases.GroupBy(p => p.Tpl).Sum(g => Units(g.Key, g.Sum(p => p.Count)));
 
     // Roubles first, then the other currencies, the same way the cost card shows it
     private static string CostText(PlanResponse plan) =>
-        string.Join(" + ", plan.Cost.OrderBy(c => c.Key == MoneyTpls.First() ? 0 : 1).Select(c => c.Key == MoneyTpls.First() ? $"{Short(c.Value)} ₽" : $"{Currency(c.Key)}{Short(c.Value)}").ToArray());
+        string.Join(" + ", plan.Cost.OrderBy(c => c.Key == Rub ? 0 : 1).Select(c => c.Key == Rub ? $"{Short(c.Value)} ₽" : $"{Currency(c.Key)}{Short(c.Value)}").ToArray());
 
     private static IEnumerable<(string currency, long missing)> Shortfall(PlanResponse plan) =>
         // Dollars and euros bought in the same run count as money on hand
@@ -189,6 +187,9 @@ internal sealed partial class ListWindow
     private PlanResponse? _offersFrom, _futureFrom;
     private bool _offersPt;
 
+    private string SourceText(IEnumerable<Purchase> purchases) =>
+        string.Join(" + ", purchases.Select(p => p.Source == "trader" && p.Trader.Length > 0 ? TraderName(p.Trader) : T("flea market", "mercado")).Distinct().ToArray());
+
     // Cheapest unit price and where it comes from, for the list rows
     private (long unit, string source)? Offer(string tpl)
     {
@@ -197,7 +198,7 @@ internal sealed partial class ListWindow
             _offersFrom = _raw;
             _offersPt = PT;
             _offers = (_raw?.Purchases ?? new List<Purchase>()).GroupBy(p => p.Tpl).ToDictionary(g => g.Key, g => (g.Min(UnitRub),
-                string.Join(" + ", g.Select(p => p.Source == "trader" && p.Trader.Length > 0 ? TraderName(p.Trader) : T("flea market", "mercado")).Distinct().ToArray())));
+                SourceText(g)));
         }
 
         return _offers.TryGetValue(tpl, out var offer) ? offer : null;
@@ -220,7 +221,9 @@ internal sealed partial class ListWindow
     // Planned levels of the area, the next one first
     private List<Need> PlannedNeeds(AreaPlan area) => area.Items.Concat(FutureOf(area.Type).SelectMany(f => f.Items)).ToList();
 
-    private bool Buys(AreaPlan area) => PlannedNeeds(area).Any(n => n.Missing > 0 && n.Plan is "buy" or "partial" && !_skipped.Contains(n.Tpl));
+    private bool Buys(AreaPlan area) => PlannedNeeds(area).Any(WillBuy);
+
+    private bool WillBuy(Need n) => n.Missing > 0 && n.Plan is "buy" or "partial" && !_skipped.Contains(n.Tpl);
 
     private string PlanHint(string plan) => plan switch
     {
@@ -321,7 +324,7 @@ internal sealed partial class ListWindow
         float fx = W - Pad - 24 - ui.Text.CalcSize(new GUIContent(craftText)).x;
         bool crafts = ui.Checkbox(new Rect(fx, top + 1, 24, 22), _crafts.Value);
         var craftLabel = new Rect(fx + 24, top + 1, W - Pad - fx - 24, 22);
-        GUI.Label(craftLabel, T("Craft ingredients", "Ingredientes de craft"), ui.Text);
+        GUI.Label(craftLabel, craftText, ui.Text);
         if (craftLabel.Contains(Event.current.mousePosition))
         {
             _tooltip = T("For found-in-raid items you can craft, buy the craft's ingredients.", "Para itens FIR que você pode craftar, compra os ingredientes do craft.");
@@ -335,8 +338,8 @@ internal sealed partial class ListWindow
     }
 
     // Share of each requirement already covered, averaged so a big rouble count does not outweigh the items
-    private static float Progress(AreaPlan area) =>
-        area.Items.Count == 0 ? 1 : area.Items.Average(i => i.Required == 0 ? 1f : 1f - (float)i.Missing / i.Required);
+    private static float Progress(List<Need> needs) =>
+        needs.Count == 0 ? 1 : needs.Average(i => i.Required == 0 ? 1f : 1f - (float)i.Missing / i.Required);
 
     private static int RarityKey(AreaPlan area)
     {
@@ -353,7 +356,7 @@ internal sealed partial class ListWindow
         // then, by default, the areas the money goes to
         var ordered = list.OrderByDescending(on).ThenBy(a => !on(a) && NextLocked(a)).ThenByDescending(UpgradeReady);
         if (_sort.Value == SortMode.Default) return ordered.ThenByDescending(Buys).ToList();
-        Func<AreaPlan, float> key = _sort.Value == SortMode.Progress ? Progress : a => RarityKey(a);
+        Func<AreaPlan, float> key = _sort.Value == SortMode.Progress ? a => Progress(a.Items) : a => RarityKey(a);
         return (_sortDesc ? ordered.ThenByDescending(key) : ordered.ThenBy(key)).ToList();
     }
 
@@ -417,7 +420,7 @@ internal sealed partial class ListWindow
                             if (on) _skipped.Add(t); else _skipped.Remove(t);
                         }
 
-                        ApplySkips();
+                        SkipsChanged();
                     }
                 }
 
@@ -506,14 +509,14 @@ internal sealed partial class ListWindow
 
         var planned = PlannedNeeds(area);
         int ready = planned.Count(i => i.Missing == 0);
-        float progress = planned.Count == 0 ? 1 : planned.Average(i => i.Required == 0 ? 1f : 1f - (float)i.Missing / i.Required);
+        float progress = Progress(planned);
         // Ends where the rows' status pills end, so the right edge lines up
         var bar = new Rect(header.xMax - 104, header.y + 19, 96, 4);
         GUI.DrawTexture(bar, ui.Line);
         GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * progress, bar.height), !on ? ui.Tint(Ui.Grey, 0.6f) : ready == planned.Count ? ui.Tint(Ui.Green, 1) : ui.OrangeTex);
         var countColor = Ui.Grey;
         // What the planned levels still cost, from the cheapest offers; ticked-off items are left out
-        long cost = planned.Where(n => n.Plan is "buy" or "partial" && !_skipped.Contains(n.Tpl)).Sum(n => (Offer(n.Tpl)?.unit ?? 0) * n.Missing);
+        long cost = planned.Where(WillBuy).Sum(n => (Offer(n.Tpl)?.unit ?? 0) * n.Missing);
         string summary;
         if (!on)
         {
@@ -723,7 +726,7 @@ internal sealed partial class ListWindow
         if (buyable && ui.Checkbox(new Rect(r.xMax - 172, r.y, 22, r.height), !skipped) == skipped)
         {
             if (!_skipped.Remove(need.Tpl)) _skipped.Add(need.Tpl);
-            ApplySkips();
+            SkipsChanged();
         }
 
         var (label, color) = !purchasing && need.Missing > 0 ? (T("NOT SELECTED", "NÃO SELECIONADO"), Ui.Grey) : skipped ? (T("SKIPPED", "IGNORADO"), Ui.Grey) : need.Plan switch
@@ -733,14 +736,14 @@ internal sealed partial class ListWindow
             "partial" => (T("PARTLY FOR SALE", "OFERTA PARCIAL"), Ui.Orange),
             "craft" => (T("CRAFT", "CRAFT"), Ui.Cream),
             "craftable" => (T("CRAFTABLE", "CRAFTÁVEL"), Ui.Cream),
-            "money" => need.Missing > 0 ? (T("NEED MONEY", "FALTA DINHEIRO"), Ui.Red) : (T("READY", "PRONTO"), Ui.Green),
+            "money" => (T("NEED MONEY", "FALTA DINHEIRO"), Ui.Red),
             "unavailable" => (T("NOT FOR SALE", "SEM OFERTA"), Ui.Grey),
             "later" => (T("BUY LATER", "COMPRAR DEPOIS"), Ui.Grey),
             _ => (T("FIND IN RAID", "ENCONTRADO EM RAID"), Ui.Amber),
         };
         var pill = new Rect(r.xMax - 144, r.y + 10, 136, 20);
         // Only what you act on stands out: buying, and money that is short
-        bool loud = !skipped && purchasing && (buyable || need.Plan == "money" && need.Missing > 0);
+        bool loud = !skipped && purchasing && (buyable || need.Plan == "money");
         if (loud) ui.PillLabel(pill, label, color); else ui.QuietPill(pill, label, color);
         if (pill.Contains(Event.current.mousePosition))
         {
@@ -824,7 +827,7 @@ internal sealed partial class ListWindow
         var bought = plan.Purchases.GroupBy(p => p.Tpl).ToDictionary(g => g.Key, g => (
             count: g.Sum(p => p.Count),
             rub: g.Sum(p => p.Rub),
-            source: string.Join(" + ", g.Select(p => p.Source == "trader" && p.Trader.Length > 0 ? TraderName(p.Trader) : T("flea market", "mercado")).Distinct().ToArray())));
+            source: SourceText(g)));
 
         var levels = plan.Areas.Concat(plan.Future.OrderBy(a => a.Level)).ToList();
         var groups = new Dictionary<int, ConfirmGroup>();
@@ -960,7 +963,7 @@ internal sealed partial class ListWindow
 
         var ui = _ui;
         int total = lines.Sum(l => Units(l.Tpl, l.Count));
-        int bought = lines.Sum(l => Got(l) >= l.Count ? Units(l.Tpl, l.Count) : MoneyTpls.Contains(l.Tpl) ? 0 : Got(l));
+        int bought = lines.Sum(l => UnitsDone(l.Tpl, Got(l), l.Count));
         string summary = run is null
             ? $"~{Short(lines.Sum(l => l.Rub))} ₽"
             : run.Running
@@ -1157,14 +1160,12 @@ internal sealed partial class ListWindow
 
         if (ui.FlatButton(left, T("BACK", "VOLTAR"), false, !_busy || run is not null))
         {
-            _confirming = false;
-            _run = null;
-            _scroll = Vector2.zero;
+            CloseReview();
         }
 
         if (run is null)
         {
-            if (ui.FlatButton(right, _busy ? _status : T("CONFIRM PURCHASE", "CONFIRMAR COMPRA"), true, !_busy && _plan?.Operations.Count > 0))
+            if (ui.FlatButton(right, T("CONFIRM PURCHASE", "CONFIRMAR COMPRA"), true, !_busy && _plan?.Operations.Count > 0))
             {
                 Buy();
             }
@@ -1187,12 +1188,17 @@ internal sealed partial class ListWindow
         }
         else if (ui.FlatButton(right, T("DONE", "CONCLUÍDO"), true))
         {
-            _confirming = false;
-            _run = null;
-            _scroll = Vector2.zero;
+            CloseReview();
         }
 
         GUI.Label(new Rect(r.x, r.y + 86, r.width, 16), _status.Length > 0 ? _status : RunSummary(run, retry), ui.Muted);
+    }
+
+    private void CloseReview()
+    {
+        _confirming = false;
+        _run = null;
+        _scroll = Vector2.zero;
     }
 
     private string RunSummary(BuyRun run, List<string> retry)

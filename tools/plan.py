@@ -43,5 +43,5 @@ for p in plan["purchases"]:
 for (tpl, source), (count, rub) in by_item.items():
     print(f"buy {source:6} {name(tpl)} x{count} ~{rub} RUB")
 print("unavailable", [(name(u["tpl"]), u["missing"]) for u in plan["unavailable"]])
-print("cost", {name(k): v for k, v in plan["cost"].items()}, "money", {name(k): v for k, v in plan["money"].items()}, "totalRub", plan["totalRub"])
+print("cost", {name(k): v for k, v in plan["cost"].items()}, "money", {name(k): v for k, v in plan["money"].items()}, "totalRub", sum(p["rub"] for p in plan["purchases"]))
 print("operations", [(o["Action"], len(o.get("offers", [])) or o.get("count")) for o in plan["operations"]])

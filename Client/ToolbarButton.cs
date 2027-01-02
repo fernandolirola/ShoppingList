@@ -47,6 +47,9 @@ internal sealed class ToolbarButton
         catch (Exception ex)
         {
             _failed = true;
+            // The fallback button only shows when this one does not exist
+            if (_button != null) UnityEngine.Object.Destroy(_button.gameObject);
+            _button = null;
             Plugin.LogSource.LogError($"Toolbar button not added, using the fallback button: {ex}");
         }
     }

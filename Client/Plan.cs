@@ -15,9 +15,10 @@ public class PlanResponse
     [JsonPropertyName("unavailable")] public List<Need> Unavailable = new();
     [JsonPropertyName("cost")] public Dictionary<string, long> Cost = new();
     [JsonPropertyName("money")] public Dictionary<string, long> Money = new();
-    [JsonPropertyName("totalRub")] public long TotalRub;
     [JsonPropertyName("fleaUnlocked")] public bool FleaUnlocked;
     [JsonPropertyName("operations")] public List<JsonElement> Operations = new();
+
+    public PlanResponse Clone() => (PlanResponse)MemberwiseClone();
 }
 
 public class AreaPlan
@@ -28,6 +29,8 @@ public class AreaPlan
     [JsonPropertyName("maxLevel")] public int MaxLevel;
     [JsonPropertyName("locks")] public List<Lock> Locks = new();
     [JsonPropertyName("items")] public List<Need> Items = new();
+
+    public AreaPlan Clone() => (AreaPlan)MemberwiseClone();
 }
 
 public class Lock
@@ -59,6 +62,8 @@ public class Need
     [JsonPropertyName("fir")] public bool Fir;
     [JsonPropertyName("tool")] public bool Tool;
     [JsonPropertyName("plan")] public string Plan = "";
+
+    public Need Clone() => (Need)MemberwiseClone();
 }
 
 public class Purchase
